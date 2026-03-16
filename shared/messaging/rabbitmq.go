@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
+	"time"
 
 	"github.com/emorydu/euber/shared/contracts"
 	"github.com/emorydu/euber/shared/retry"
@@ -20,6 +22,93 @@ const (
 type RabbitMQ struct {
 	conn    *amqp.Connection
 	Channel *amqp.Channel
+
+	uri        string
+	done       chan struct{}
+	notifyConn chan *amqp.Error
+	notifyChan chan *amqp.Error
+	isClosed   bool
+	mu         sync.RWMutex
+	wg         sync.WaitGroup
+}
+
+func NewRabbitMQWithReconn(uri string) (*RabbitMQ, error) {
+	rmq := &RabbitMQ{
+		uri:  uri,
+		done: make(chan struct{}),
+	}
+	if err := rmq.connect(); err != nil {
+		return nil, err
+	}
+
+	go rmq.handleReconnect()
+
+	return rmq, nil
+}
+
+func (r *RabbitMQ) handleReconnect() {
+	for {
+		select {
+		case <-r.done:
+			return
+		case err := <-r.notifyConn:
+			r.reconnect("connection", err)
+		case err := <-r.notifyChan:
+			r.reconnect("channel", err)
+		}
+	}
+}
+
+func (r *RabbitMQ) reconnect(reason string, err error) {
+	r.mu.Lock()
+	if r.isClosed {
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+
+	log.Printf("RabbitMQ %s closed (%v), attemping to reconnect...", reason, err)
+
+	backoff := 1 * time.Second
+	for {
+		log.Printf("Attemping to reconnect in %v...", backoff)
+		time.Sleep(backoff)
+
+		if err := r.connect(); err == nil {
+			log.Printf("Successfully reconnected to RabbitMQ")
+			return
+		}
+
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (r *RabbitMQ) connect() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	conn, err := amqp.Dial(r.uri)
+	if err != nil {
+		return err
+	}
+
+	ch, err := conn.Channel()
+	if err != nil {
+		conn.Close()
+		return err
+	}
+
+	r.conn = conn
+	r.Channel = ch
+	r.notifyConn = make(chan *amqp.Error, 1)
+	r.notifyChan = make(chan *amqp.Error, 1)
+
+	r.conn.NotifyClose(r.notifyConn)
+	r.Channel.NotifyClose(r.notifyChan)
+
+	return r.setupExchangesAndQueues()
 }
 
 func NewRabbitMQ(uri string) (*RabbitMQ, error) {
