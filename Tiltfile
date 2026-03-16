@@ -110,18 +110,18 @@ k8s_resource('trip-service', resource_deps=['trip-service-compile', 'rabbitmq'],
 # k8s_resource('driver-service', resource_deps=['driver-service-compile', 'rabbitmq'], labels="services")
 
 # ### End of Driver Service ###
-# ### Web Frontend ###
+### Web Frontend ###
 
-# docker_build(
-#   'euber/web',
-#   '.',
-#   dockerfile='./infra/development/docker/web.Dockerfile',
-# )
+docker_build(
+  'euber/web',
+  '.',
+  dockerfile='./infra/development/docker/web.Dockerfile',
+)
 
-# k8s_yaml('./infra/development/k8s/web-deployment.yaml')
-# k8s_resource('web', port_forwards=3000, labels="frontend")
+k8s_yaml('./infra/development/k8s/web-deployment.yaml')
+k8s_resource('web', port_forwards=3000, labels="frontend")
 
-# ### End of Web Frontend ###
+### End of Web Frontend ###
 
 
 # ### Payment Service ###
